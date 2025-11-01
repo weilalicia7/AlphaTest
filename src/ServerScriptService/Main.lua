@@ -13,7 +13,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Config"))
 print("🎮 Abbey Road Rush - Initializing...")
 
 -- 🏗️ Create game instance
-local game = GameManager.new()
+local gameManager = GameManager.new()
 
 -- Store spawners and scoring for each player
 local playerSpawners = {}
@@ -21,33 +21,32 @@ local playerScoringSystems = {}
 
 -- 🎬 Setup game loop
 local function SetupGameLoop()
+	local RunService = game:GetService("RunService")
 	local lastUpdateTime = tick()
 
 	-- Main game loop (runs every frame)
-	game:GetService("RunService").Heartbeat:Connect(function()
+	RunService.Heartbeat:Connect(function()
 		local currentTime = tick()
 		local deltaTime = currentTime - lastUpdateTime
 		lastUpdateTime = currentTime
 
 		-- Only update during active gameplay
-		if game.State ~= "Playing" then
+		if gameManager.State ~= "Playing" then
 			return
 		end
 
 		-- Update each player's entities
 		for playerId, spawner in pairs(playerSpawners) do
 			-- Get the player's crossing light state
-			-- For simplicity, each player manages their own light state
-			-- In a full implementation, this would come from the player's controller
 			local lightState = spawner.CurrentLightState or "Red"
 
 			-- Update entities
 			spawner:Update(deltaTime, lightState)
 
 			-- Check win condition
-			local playerData = game:GetPlayerDataById(playerId)
+			local playerData = gameManager:GetPlayerDataById(playerId)
 			if playerData then
-				game:CheckWinCondition(playerData, spawner.EntitiesServed)
+				gameManager:CheckWinCondition(playerData, spawner.EntitiesServed)
 			end
 		end
 	end)
@@ -58,16 +57,14 @@ local function SetupPlayerSystems(playerData)
 	local playerId = playerData.PlayerId
 	local laneId = playerData.LaneId
 
-	-- Create spawner
-	local spawner = EntitySpawner.new(playerId, laneId, game)
-	playerSpawners[playerId] = spawner
-
-	-- Create scoring system
-	local scoring = ScoringSystem.new(playerId, game)
+	-- Create scoring system first
+	local scoring = ScoringSystem.new(playerId, gameManager)
 	playerScoringSystems[playerId] = scoring
 
-	-- Link scoring to game manager
-	game.ScoringSystem = scoring
+	-- Create spawner with reference to scoring
+	local spawner = EntitySpawner.new(playerId, laneId, gameManager)
+	spawner.ScoringSystem = scoring  -- Link scoring to spawner
+	playerSpawners[playerId] = spawner
 
 	print(string.format("✅ Player systems created for Player %d (Lane %d)", playerId, laneId))
 
@@ -79,7 +76,7 @@ local function OnGameStart()
 	print("🚀 Game started! Setting up player systems...")
 
 	-- Setup systems for each player
-	for _, playerData in ipairs(game.Players) do
+	for _, playerData in ipairs(gameManager.Players) do
 		local spawner, scoring = SetupPlayerSystems(playerData)
 
 		-- Start spawning
@@ -102,17 +99,21 @@ local function OnGameEnd()
 	playerScoringSystems = {}
 end
 
--- 📡 Listen for game state changes
-local remoteEvents = ReplicatedStorage:WaitForChild("RemoteEvents")
-remoteEvents.GameStateChanged.OnServerEvent:Connect(function(player, data)
-	if data.State == "Playing" then
-		OnGameStart()
-	elseif data.State == "Finished" then
-		OnGameEnd()
-	end
-end)
+-- 📡 Hook into game manager state changes
+local originalStartGame = gameManager.StartGame
+function gameManager:StartGame()
+	originalStartGame(self)
+	OnGameStart()
+end
+
+local originalEndGame = gameManager.EndGame
+function gameManager:EndGame(...)
+	OnGameEnd()
+	originalEndGame(self, ...)
+end
 
 -- 🚦 Handle light toggle from clients
+local remoteEvents = ReplicatedStorage:WaitForChild("RemoteEvents")
 remoteEvents.ToggleLight.OnServerEvent:Connect(function(player)
 	local playerId = player.UserId
 	local spawner = playerSpawners[playerId]
@@ -133,7 +134,7 @@ remoteEvents.ToggleLight.OnServerEvent:Connect(function(player)
 end)
 
 -- 🔧 Helper function for game manager
-function game:GetPlayerDataById(playerId)
+function gameManager:GetPlayerDataById(playerId)
 	for _, playerData in ipairs(self.Players) do
 		if playerData.PlayerId == playerId then
 			return playerData

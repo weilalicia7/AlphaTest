@@ -28,8 +28,14 @@ function EntitySpawner.new(playerId, laneId, gameManager)
 	self.ConsecutiveVehicles = 0
 	self.PosersInBatch = 0
 
+	-- Traffic light state
+	self.CurrentLightState = "Red"  -- Start with red light
+
 	-- Difficulty scaling
 	self.CurrentDifficulty = 0
+
+	-- Scoring system (will be set by Main.lua)
+	self.ScoringSystem = nil
 
 	return self
 end
@@ -237,15 +243,20 @@ function EntitySpawner:OnEntityCompleted(entity)
 	end
 
 	-- Notify scoring system
-	if self.GameManager and self.GameManager.ScoringSystem then
-		self.GameManager.ScoringSystem:OnEntityServed(self.PlayerId, entity)
+	if self.ScoringSystem then
+		self.ScoringSystem:OnEntityServed(entity)
 	end
 
 	-- Check win condition
 	if self.EntitiesServed >= Config.Game.WinCondition then
 		self:Stop()
-		-- Notify GameManager
-		-- GameManager will handle win
+		-- Notify GameManager to trigger win
+		if self.GameManager then
+			local playerData = self.GameManager:GetPlayerDataById(self.PlayerId)
+			if playerData then
+				self.GameManager:CheckWinCondition(playerData, self.EntitiesServed)
+			end
+		end
 	end
 end
 
@@ -257,8 +268,8 @@ function EntitySpawner:OnEntityLeft(entity)
 	end
 
 	-- Notify scoring system (penalty)
-	if self.GameManager and self.GameManager.ScoringSystem then
-		self.GameManager.ScoringSystem:OnEntityLeft(self.PlayerId, entity)
+	if self.ScoringSystem then
+		self.ScoringSystem:OnEntityLeft(entity)
 	end
 end
 
